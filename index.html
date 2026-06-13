@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>樂智堂 - 動植物認知活動</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 增加圖示的過渡動畫效果，讓視覺更柔和 */
+        .fade-enter {
+            animation: fadeIn 0.5s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.9); }
+            to { opacity: 1; transform: scale(1); }
+        }
+    </style>
+</head>
+<body class="bg-amber-50 h-screen flex flex-col items-center justify-center font-sans overflow-hidden relative selection:bg-amber-200">
+
+    <!-- 右上角活動總時間 -->
+    <div class="absolute top-6 right-6 bg-white border-4 border-amber-300 rounded-2xl px-6 py-3 shadow-lg z-10">
+        <div class="text-gray-500 text-sm font-bold mb-1 text-center">活動總時間</div>
+        <div id="timerDisplay" class="text-4xl font-extrabold text-amber-600 tracking-wider">00:00</div>
+    </div>
+
+    <!-- 標題與說明 (未開始前顯示) -->
+    <div id="startScreen" class="flex flex-col items-center z-20 bg-white/90 p-10 rounded-3xl shadow-xl max-w-2xl text-center border-4 border-amber-100">
+        <h1 class="text-5xl font-bold text-gray-800 mb-6">🌱 動植物認知活動 🐶</h1>
+        <p class="text-xl text-gray-600 mb-8 leading-relaxed">
+            這項活動會每 2 秒輪播一次圖片。<br>
+            出現<strong>動物</strong>時會唸出名稱。<br>
+            出現<strong>植物</strong>時會唸出名稱並給予<strong>拍手鼓勵</strong>！
+        </p>
+        <button id="startBtn" class="bg-green-500 hover:bg-green-600 text-white text-3xl font-bold py-4 px-12 rounded-full shadow-lg transition transform hover:scale-105 active:scale-95">
+            開始活動
+        </button>
+    </div>
+
+    <!-- 動畫展示區 (開始後顯示) -->
+    <div id="animationScreen" class="hidden flex-col items-center justify-center w-full h-full relative fade-enter">
+        
+        <!-- 圖片/Emoji 顯示區 -->
+        <div id="imageDisplay" class="text-[15rem] leading-none mb-8 drop-shadow-2xl transition-all duration-300">
+            <!-- 內容由 JS 動態填入 -->
+        </div>
+
+        <!-- 名稱顯示區 -->
+        <div id="nameDisplay" class="text-7xl font-black text-gray-800 bg-white/80 px-12 py-4 rounded-full shadow-md">
+            <!-- 內容由 JS 動態填入 -->
+        </div>
+
+        <!-- 拍手圖示區 (新增：植物出現時顯示) -->
+        <div id="clapDisplay" class="hidden text-8xl mt-8 animate-bounce drop-shadow-lg">
+            👏👏👏
+        </div>
+
+        <!-- 暫停/結束 控制區 -->
+        <div class="absolute bottom-10 flex gap-6">
+            <button id="pauseBtn" class="bg-blue-500 hover:bg-blue-600 text-white text-2xl font-bold py-3 px-8 rounded-full shadow transition">
+                暫停輪播
+            </button>
+            <button id="stopBtn" class="bg-red-500 hover:bg-red-600 text-white text-2xl font-bold py-3 px-8 rounded-full shadow transition">
+                結束活動
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 核心資料設定 ---
+        const items = [
+            { type: 'animal', name: '小狗', emoji: '🐶' },
+            { type: 'plant', name: '向日葵', emoji: '🌻' },
+            { type: 'animal', name: '小貓', emoji: '🐱' },
+            { type: 'plant', name: '蘋果樹', emoji: '🍎' },
+            { type: 'animal', name: '大象', emoji: '🐘' },
+            { type: 'plant', name: '紅玫瑰', emoji: '🌹' },
+            { type: 'animal', name: '兔子', emoji: '🐰' },
+            { type: 'plant', name: '西瓜', emoji: '🍉' },
+            { type: 'animal', name: '獅子', emoji: '🦁' },
+            { type: 'plant', name: '幸運草', emoji: '🍀' }
+        ];
+
+        // --- 變數初始化 ---
+        let currentIndex = 0;
+        let totalSeconds = 0;
+        let timerInterval = null;
+        let animationInterval = null;
+        let isPlaying = false;
+        let actionTimeout = null; // 新增：用於控制 1 秒延遲的計時器
+
+        // --- DOM 元素取得 ---
+        const startScreen = document.getElementById('startScreen');
+        const animationScreen = document.getElementById('animationScreen');
+        const startBtn = document.getElementById('startBtn');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const imageDisplay = document.getElementById('imageDisplay');
+        const nameDisplay = document.getElementById('nameDisplay');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const clapDisplay = document.getElementById('clapDisplay'); // 新增：取得拍手圖示元素
+
+        // --- 音效與語音設定 ---
+        const synth = window.speechSynthesis;
+        // 使用 Wikimedia 開源的拍手音效
+        const clapAudio = new Audio('https://upload.wikimedia.org/wikipedia/commons/1/15/Applause.ogg');
+        clapAudio.volume = 0.6; // 調整拍手聲量避免蓋過語音
+
+        // --- 語音播放功能 ---
+        function speakText(text) {
+            if (synth.speaking) {
+                synth.cancel(); // 避免語音重疊
+            }
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-TW';
+            utterance.rate = 1.0; // 語速適中，適合長輩
+            utterance.pitch = 1.1; // 稍微提高音調讓聲音更明亮
+            synth.speak(utterance);
+        }
+
+        // --- 時間格式化功能 (MM:SS) ---
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        // --- 更新畫面與播放音效功能 ---
+        function showNextItem() {
+            // 清除前一次的延遲計時器，避免快速切換時發生重疊
+            clearTimeout(actionTimeout);
+
+            // 取得目前項目
+            const currentItem = items[currentIndex];
+            
+            // 立即更新畫面：先只顯示圖片與文字
+            imageDisplay.innerHTML = currentItem.emoji;
+            nameDisplay.innerHTML = currentItem.name;
+            
+            // 立即隱藏拍手圖示（等待 1 秒後再判斷是否顯示）
+            clapDisplay.classList.add('hidden');
+            
+            // 移除再加入 class 以觸發 CSS 動畫
+            imageDisplay.classList.remove('fade-enter');
+            void imageDisplay.offsetWidth; // 觸發 reflow
+            imageDisplay.classList.add('fade-enter');
+
+            // 延遲 1 秒 (1000 毫秒) 後才執行語音與拍手
+            actionTimeout = setTimeout(() => {
+                // 防呆：如果在等待的這 1 秒內按下了暫停或結束，就不發出聲音
+                if (!isPlaying) return;
+
+                // 判斷類型並播放語音/音效/顯示拍手圖示
+                if (currentItem.type === 'animal') {
+                    speakText(currentItem.name);
+                } else if (currentItem.type === 'plant') {
+                    clapDisplay.classList.remove('hidden'); // 植物 1 秒後顯示拍手圖示
+                    speakText(currentItem.name);
+                    // 重置音效並播放拍手聲
+                    clapAudio.currentTime = 0; 
+                    clapAudio.play().catch(e => console.log("音效播放被阻擋:", e));
+                }
+            }, 1000);
+
+            // 推進索引
+            currentIndex = (currentIndex + 1) % items.length;
+        }
+
+        // --- 開始活動 ---
+        function startActivity() {
+            startScreen.classList.add('hidden');
+            animationScreen.classList.remove('hidden');
+            animationScreen.classList.add('flex');
+            
+            // 重置時間與索引 (如果需要重新開始)
+            if (!isPlaying && totalSeconds === 0) {
+                 currentIndex = 0;
+            }
+
+            isPlaying = true;
+            pauseBtn.textContent = '暫停輪播';
+            pauseBtn.classList.replace('bg-green-500', 'bg-blue-500');
+            pauseBtn.classList.replace('hover:bg-green-600', 'hover:bg-blue-600');
+
+            // 立即顯示第一張
+            showNextItem();
+
+            // 設定計時器 (每秒更新)
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                totalSeconds++;
+                timerDisplay.textContent = formatTime(totalSeconds);
+            }, 1000);
+
+            // 設定動畫輪播 (改為每 3 秒更新一次)
+            clearInterval(animationInterval);
+            animationInterval = setInterval(showNextItem, 3000);
+        }
+
+        // --- 暫停/繼續活動 ---
+        function togglePause() {
+            if (isPlaying) {
+                // 執行暫停
+                clearInterval(animationInterval);
+                clearInterval(timerInterval);
+                clearTimeout(actionTimeout); // 新增：暫停時清除延遲的語音/拍手
+                synth.cancel();
+                clapAudio.pause();
+                isPlaying = false;
+                pauseBtn.textContent = '繼續輪播';
+                pauseBtn.classList.replace('bg-blue-500', 'bg-green-500');
+                pauseBtn.classList.replace('hover:bg-blue-600', 'hover:bg-green-600');
+            } else {
+                // 執行繼續
+                startActivity();
+            }
+        }
+
+        // --- 結束活動 ---
+        function stopActivity() {
+            clearInterval(animationInterval);
+            clearInterval(timerInterval);
+            clearTimeout(actionTimeout); // 新增：結束時清除延遲的語音/拍手
+            synth.cancel();
+            clapAudio.pause();
+            isPlaying = false;
+            
+            // 返回開始畫面
+            animationScreen.classList.add('hidden');
+            animationScreen.classList.remove('flex');
+            startScreen.classList.remove('hidden');
+            clapDisplay.classList.add('hidden'); // 返回時重置並隱藏拍手圖示
+            
+            // 重置時間
+            totalSeconds = 0;
+            timerDisplay.textContent = "00:00";
+        }
+
+        // --- 綁定事件監聽 ---
+        startBtn.addEventListener('click', startActivity);
+        pauseBtn.addEventListener('click', togglePause);
+        stopBtn.addEventListener('click', stopActivity);
+
+    </script>
+</body>
+</html>
